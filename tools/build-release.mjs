@@ -92,7 +92,7 @@ const walk = (dir, prefix) => {
 
 // preset/ 整棵树（含 plugins/hanhua/node_modules/iconv-lite）
 walk(join(REPO, 'preset'), 'preset/')
-for (const f of ['LICENSE', 'README.md', join('docs', '使用手册.md'), join('docs', 'V2-多媒体与OCR.md'), join('docs', 'DESKTOP-0.2.0-install.md'), join('docs', 'WORKBENCH-0.1.6.md')]) {
+for (const f of ['LICENSE', 'README.md', join('docs', '使用手册.md'), join('docs', 'V2-多媒体与OCR.md'), join('docs', 'DESKTOP-0.2.0-install.md'), join('docs', 'DESKTOP-install.md'), join('docs', 'UPGRADE-0.3.0-rc.1.md'), join('docs', 'CUA汉化测试方案.md'), join('docs', 'WORKBENCH-0.1.6.md'), join('docs', 'FIELD-NOTES-RPGMakerMZ实战反馈.md')]) {
   const abs = join(REPO, f)
   if (existsSync(abs)) add(abs, relative(REPO, abs).replace(/\\/g, '/'))
 }
@@ -100,7 +100,7 @@ add(join(REPO, 'preset', 'plugins', 'hanhua', 'package.json'), 'preset/plugins/h
 entries.push({
   name: 'INSTALL.md',
   store: false,
-  data: Buffer.from(`# 安装（v${VERSION}）\n\n## 桌面版（0.2.0-rc.2）\n\n把本包解压出的 \`preset/plugins/hanhua/\` 整个目录复制到 \`<DSH_HOME>/hanhua/plugins/hanhua/\`，\n或用仓库里的安装脚本（推荐，会同时写预设声明并校验）：\n\n\`\`\`powershell\nnode tools\\install-hanhua-desktop.mjs --home <DSH_HOME>\nnode tools\\validate-declaration.mjs "<DSH_HOME>\\hanhua\\cordis.patch.yml"\n\`\`\`\n\n重启 DSH 后，新建会话的预设列表里会出现「汉化模式」。\n\n## 旧内核（0.1.6-alpha.2）目录式预设\n\n把本包的 \`preset/\` 目录复制为 \`<DSH_HOME>/.agent-presets/hanhua/\`，新建会话选择「汉化模式」。\n`, 'utf8'),
+  data: Buffer.from(`# 安装（v${VERSION}）\n\n## 桌面版（0.3.0-rc.1，兼容 0.2.x）\n\n把本包解压出的 \`preset/plugins/hanhua/\` 整个目录复制到 \`<DSH_HOME>/hanhua/plugins/hanhua/\`，\n或用仓库里的安装脚本（推荐，会同时写预设声明并校验）：\n\n\`\`\`powershell\nnode tools\\install-hanhua-desktop.mjs --home <DSH_HOME>\nnode tools\\validate-declaration.mjs "<DSH_HOME>\\hanhua\\cordis.patch.yml"\n\`\`\`\n\n重启 DSH 后，新建会话的预设列表里会出现「汉化模式」。\n\n## 旧内核（0.1.6-alpha.2）目录式预设\n\n把本包的 \`preset/\` 目录复制为 \`<DSH_HOME>/.agent-presets/hanhua/\`，新建会话选择「汉化模式」。\n`, 'utf8'),
 })
 
 mkdirSync(OUT_DIR, { recursive: true })

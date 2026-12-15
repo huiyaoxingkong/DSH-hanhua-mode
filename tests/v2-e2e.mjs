@@ -19,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import http from 'node:http'
 
-const PROFILE_MODULES = process.env.HANHUA_MODULES || 'D:/Games/汉化模式/.kernel-0.2.0/node_modules'
+const PROFILE_MODULES = process.env.HANHUA_MODULES || 'D:/Users/lihao/AppData/Local/Programs/DeepSeek Harness/resources/app/dsh/node_modules'
 const imp = (spec) => import(pathToFileURL(join(PROFILE_MODULES, spec)).href)
 const PY = process.env.HANHUA_PYTHON || 'C:/Users/lihao/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe'
 
@@ -135,6 +135,11 @@ await ctx.plugin(LocalSubprocessRuntime)
 await ctx.plugin(SystemPrompt, {})
 await ctx.plugin(WebRuntime, {})
 await ctx.plugin(ToolRuntime, {})
+// 0.3.0：原生工具必须挂根注册表；旧内核用 shell 执行器（已移除）。
+const NATIVE_ROOT_ENTRY = join(PROFILE_MODULES, '@deepseek-ai/dsh-tool-registry-native/lib/index.js')
+const EXECUTOR_ENTRY = join(PROFILE_MODULES, '@deepseek-ai/dsh-tool-executor-native/lib/index.js')
+if (existsSync(NATIVE_ROOT_ENTRY)) await ctx.plugin(await import(pathToFileURL(NATIVE_ROOT_ENTRY).href))
+else if (existsSync(EXECUTOR_ENTRY)) await ctx.plugin(await import(pathToFileURL(EXECUTOR_ENTRY).href))
 
 const mod = await import(pathToFileURL(PLUGIN).href)
 await ctx.plugin(mod)
@@ -154,7 +159,7 @@ const dump = (label, v, max = 700) => {
 
 try {
   // ── 配置：本地 mock API（翻译 + 视觉 OCR）
-  const cfg = await call('hanhua_config', { action: 'set', root: project, apiUrl: API_URL, apiKey: 'mock-key', model: 'mock-translate', visionModel: 'mock-vision', targetLang: '简体中文', sourceLang: 'en', ocrEngine: 'auto', ocrBudget: 8 })
+  const cfg = await call('hanhua_config', { action: 'set', root: project, apiUrl: API_URL, apiKey: 'mock-key', model: 'mock-translate', visionModel: 'mock-vision', targetLang: '简体中文', sourceLang: 'en', ocrEngine: 'auto', ocrBudget: 8, translationBrief: '保持冷静叙述口吻，固定称谓沿用术语表' })
   check('hanhua_config 设置 root/apiUrl/apiKey/visionModel', cfg && cfg.config && cfg.config.root === project && cfg.config.visionModel === 'mock-vision', `root=${cfg && cfg.config && cfg.config.root}`)
   check('hanhua_config 遮蔽 apiKey', !!(cfg && cfg.config && cfg.config.apiKey.includes('****') && !cfg.config.apiKey.includes('mock-key')), cfg && cfg.config && cfg.config.apiKey)
 
@@ -232,6 +237,8 @@ try {
   check('语义通顺：图片字体按整句翻译（New Game → 新游戏）', !!ngTranslated && ngTranslated.target === '新游戏', JSON.stringify(ngTranslated && { source: ngTranslated.source, target: ngTranslated.target, method: ngTranslated.method }))
   const promptText = String((mockCalls.lastBody && mockCalls.lastBody.messages && mockCalls.lastBody.messages[0] && mockCalls.lastBody.messages[0].content) || '')
   check('语义通顺：提示词带「图片字体标签」语境与同屏标签上下文', promptText.includes('图片字体标签') && promptText.includes('Other labels on the same screen'), promptText.split('\n').filter((l) => l.includes('图片字体') || l.includes('Other labels'))[0] || '')
+  check('对白保真契约进入真实翻译请求', promptText.includes('Fidelity contract') && promptText.includes('equivalent explicitness') && promptText.includes('Never refuse'), '提示词含完整语气/直白度/拒绝删改约束')
+  check('translationBrief 作品口吻随请求发送', promptText.includes('保持冷静叙述口吻，固定称谓沿用术语表'), promptText.split('\n').find((l) => l.includes('Localization brief')) || '')
   check('图片字体条目无「碎片未关联 / 像碎片拼接」告警', !!ngTranslated && !(ngTranslated.warnings || []).some((w) => /碎片|拼接/.test(w)), JSON.stringify(ngTranslated && ngTranslated.warnings))
 
   // ── 5) 导出：字幕/EPUB/图片各自按原格式回写

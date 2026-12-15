@@ -21,7 +21,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 // ── 目标内核：默认 0.1.6-alpha.2 真机安装；可用 HANHUA_MODULES 指向别的内核 ──
 // 例如桌面版 0.2.0-rc.2：先从 app.asar 解出 dsh/node_modules，再
-//   $env:HANHUA_MODULES='D:/Games/汉化模式/.kernel-0.2.0/node_modules'
+//   $env:HANHUA_MODULES='D:/Users/lihao/AppData/Local/Programs/DeepSeek Harness/resources/app/dsh/node_modules'
 const PROFILE_MODULES = process.env.HANHUA_MODULES || 'D:/Agent-windows/DeepSeekHarness/data/.dsh/profiles/node_modules'
 const imp = (spec) => import(pathToFileURL(join(PROFILE_MODULES, spec)).href)
 
@@ -83,8 +83,23 @@ await ctx.plugin(LocalSubprocessRuntime)
 await ctx.plugin(SystemPrompt, {})
 await ctx.plugin(WebRuntime, {})
 await ctx.plugin(ToolRuntime, {})
+// 0.3.0 起 ToolRuntime 只负责工具注册与流水线，模型可见的工具必须由一个“根注册表”提供。
+// 原生模式（本预设）挂 @deepseek-ai/dsh-tool-registry-native；旧内核没有这个包。
+// 0.2.2 用的 tool-executor-native 在 0.3.0 已不存在，保留为旧内核的兼容分支。
+const NATIVE_ROOT_ENTRY = join(PROFILE_MODULES, '@deepseek-ai/dsh-tool-registry-native/lib/index.js')
+const EXECUTOR_ENTRY = join(PROFILE_MODULES, '@deepseek-ai/dsh-tool-executor-native/lib/index.js')
+let executorMounted = false
+if (existsSync(NATIVE_ROOT_ENTRY)) {
+  await ctx.plugin(await import(pathToFileURL(NATIVE_ROOT_ENTRY).href))
+  executorMounted = true
+} else if (existsSync(EXECUTOR_ENTRY)) {
+  await ctx.plugin(await import(pathToFileURL(EXECUTOR_ENTRY).href))
+  executorMounted = true
+}
+let kernelVersion = 'unknown'
+try { kernelVersion = JSON.parse((await import('node:fs')).readFileSync(join(PROFILE_MODULES, '@deepseek-ai/dsh-tools/package.json'), 'utf8')).version } catch (e) {}
 
-check('运行时装配：fs/sandboxPolicy/subprocess/systemPrompt/tools/web', !!ctx.fs && !!ctx.tools && !!ctx.systemPrompt, '真实 0.1.6-alpha.2 服务实现')
+check('运行时装配：fs/sandboxPolicy/subprocess/systemPrompt/tools/web' + (executorMounted ? '/native-root' : ''), !!ctx.fs && !!ctx.tools && !!ctx.systemPrompt, `真实内核 ${kernelVersion} 服务实现`)
 
 // ── 挂载汉化插件 ──────────────────────────────────────────────────────────
 let mountError = null
@@ -105,8 +120,10 @@ const TOOLS = ['hanhua_scan', 'hanhua_parse', 'hanhua_ocr', 'hanhua_translate', 
 const missing = TOOLS.filter((t) => ctx.tools.get(t) === undefined)
 check(`${TOOLS.length} 个 hanhua_* 工具注册到 tools 注册表`, missing.length === 0, missing.length ? '缺失: ' + missing.join(', ') : `已注册 ${TOOLS.length} 个`)
 
-// 注册表可见的模型 schema（等于模型最终看到的形状）
-const schemas = ctx.tools.schemas()
+// 注册表可见的模型 schema（等于模型最终看到的形状）。
+// 0.3.0 移除了 ToolsService.schemas()，改为 getAll() + projectToolSchema()。
+const { projectToolSchema } = await imp('@deepseek-ai/dsh-tools/lib/index.js')
+const schemas = ctx.tools.getAll().map((def) => projectToolSchema(def))
 const hanhuaSchemas = schemas.filter((s) => String(s.name).startsWith('hanhua_'))
 check('工具 schema 可投影给模型', hanhuaSchemas.length === TOOLS.length, `模型可见 ${hanhuaSchemas.length} 个 hanhua schema`)
 
@@ -177,20 +194,34 @@ await walkFiles(project)
 
 const exp = await call('hanhua_export', { mode: 'inplace' })
 dump('export', exp)
-check('hanhua_export inplace 执行', exp && typeof exp.ok === 'number', `total=${exp && exp.total} ok=${exp && exp.ok}`)
+check('hanhua_export inplace 执行', exp && typeof exp.ok === 'number' && exp.ok === exp.total, `total=${exp && exp.total} ok=${exp && exp.ok}`)
+check('export 报告只写已翻译条目（entries 统计可见）', !!(exp && exp.entries && typeof exp.entries.willWrite === 'number' && typeof exp.entries.skippedUntranslated === 'number'), JSON.stringify(exp && exp.entries))
 
+// 新语义（v2.2）：只写「译文非空且与原文不同」的条目；
+//   · 有实写内容的文件：必须留 .bak，且 .bak 等于原始字节；
+//   · 没有实写内容的文件：整份跳过，不产生 .bak，也不改动原文件。
 let backupsOk = true
 const backupsDetail = []
+let wroteFiles = 0
 for (const r of (exp && exp.results) || []) {
   const p = join(project, r.file)
   const bak = p + '.bak'
   const before = originals.get(p)
-  const hasBak = existsSync(bak)
-  const same = hasBak && before !== undefined ? (await readFile(bak)).equals(before) : false
-  if (!r.ok || !hasBak || !same) backupsOk = false
-  backupsDetail.push(`${r.file}: ok=${r.ok} bak=${hasBak} bak==原文件=${same}${r.error ? ' err=' + r.error : ''}`)
+  const wrote = (r.applied || 0) > 0
+  if (!r.ok) backupsOk = false
+  if (wrote) {
+    wroteFiles++
+    const hasBak = existsSync(bak)
+    const same = hasBak && before !== undefined ? (await readFile(bak)).equals(before) : false
+    if (!hasBak || !same) backupsOk = false
+    backupsDetail.push(`${r.file}: applied=${r.applied} bak=${hasBak} bak==原文件=${same}`)
+  } else {
+    const changed = before !== undefined ? !(await readFile(p)).equals(before) : true
+    if (changed) backupsOk = false
+    backupsDetail.push(`${r.file}: 跳过（未翻译） 内容未变=${!changed}`)
+  }
 }
-check('全部文件导出成功，且每个 .bak 等于原始字节', backupsOk && ((exp && exp.results) || []).length === 4, backupsDetail.join(' | '))
+check('导出成功：写入的文件留 .bak 且等于原文，未翻译文件原样跳过', backupsOk && ((exp && exp.results) || []).length === 4 && wroteFiles >= 1, backupsDetail.join(' | '))
 
 // UTF-16LE 的 KAG 文本：导出后必须保留 BOM/编码与标签结构
 const ks = join(project, 'game_krkr/scenario/first.ks')

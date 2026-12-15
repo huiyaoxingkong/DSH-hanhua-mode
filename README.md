@@ -3,9 +3,33 @@
 面向 DSH（DeepSeek Harness）的**多媒体汉化专家模式**：游戏文本、视频字幕、电子书、漫画与图片艺术字，
 一条龙完成扫描 → 解析 → OCR（图片）→ 术语词典翻译 → 在线 API 兜底 → QA 质检 → 按原格式/原编码二进制回写。
 
+**v2.3.0 适配 DSH `0.3.0-rc.1`**：
+
+- 随包 standard 模板同步（`tool-cordis`、`tool-document`，移除已下线的 `tool-office`），修复旧声明在 0.3.0 上整份预设挂载失败。
+- 安装器/校验器兼容 `cordis-plugin-include` 新 API `parseEntryYaml`/`stringifyEntryYaml`，仍保留旧内核回退；真实内核回归支架改挂原生根注册表。
+- **Purge 共存**：从当前实际安装的随包模板派生，继承 Purge 的提示层修补标记；安装器只替换自己的托管块，profile 中 Purge 的权限/提示覆盖配置逐字保留。
+- **对白保真**：默认翻译契约要求完整保留原作语气、强度与人物口吻，不擅自删改或弱化；`translationBrief` 可写作品风格与固定称谓；上游若返回拒答式文字或省略号/星号删改，整批拦截、不落盘、纠正后重试，换正常模型后可从 pending 续翻。
+- **可选电脑操作验收**：会话提供 `cua_run_code` 时，可在隔离测试副本上启动真实游戏，按 [CUA 汉化测试方案](docs/CUA汉化测试方案.md) 检查中文显示、字体、截断与交互并留截图。CUA 由 DSH 的 `@deepseek-ai/dsh-cua-bundle` 提供，不属于 `hanhua_*` 工具，也不放进插件的 `inject`。
+
 **v2.0.0 新增**：视频字幕、电子书（EPUB/HTML/PDF）、漫画（CBZ/ZIP/图片）三类载体，
 以及一个**省 token 的 OCR 组件**——本地 Windows OCR 优先，只有本机搞不定的（中文描边艺术字、
 日文假名）才升级到多模态模型，并按图像哈希缓存。
+
+**v2.2.0 新增（RPG Maker MZ 实战反馈修复）**：直接来自一次完整商用级 MZ 汉化
+（7836 条文本 / 36 个 data JSON / 434 个脚本块 / 三平台实机验证）暴露的 13 项不足，逐条修根因：
+
+- **提取建模补齐**：401/405 对话框正文、355/655 脚本块的字符串字面量与**模板字符串字面片段**
+  （带偏移、可原位回写，`${}` 表达式不参与翻译）、`js/plugins.js` 的插件参数、`js/plugins/*.js` 的显示文本、`*.md` 文档；
+  每条带 `escapeLayer`（text / script）与 `confidence`。
+- **不再写坏数据**：导出以盘上的译文为基准重新对齐，只写「译文非空且确实翻译过」的条目，原文被手工改过则标 `stale` 跳过
+  （旧版会用进程内旧缓存覆盖手工修复）；翻译失败批**不落盘**、每批成功即增量落盘、`dryRun` 只估算 token。
+- **占位符改白名单**：`\nThank you` 不会再被 `\\[A-Za-z]+` 吞成占位符；术语表单单词条目只做完全匹配
+  （`No longer available` 不会再变成 `否 longer available`）。
+- **scan 体检**：插件对 `fs`/`path.parse`/`readdirSync` 的依赖表 + mod 加载器可移植性（附 manifest 加载器模板）、
+  字体 cmap 的 CJK 覆盖检查（汉化后「全是方块」的根因）、`img/system` 图片文字提示。
+- **QA 覆盖提取完整性**：`hanhua_qa` 的 `coverage` 重扫文件，列出「文件里还有英文却没进条目」的串。
+
+详见 [实战反馈与修复记录](docs/FIELD-NOTES-RPGMakerMZ实战反馈.md)。
 
 **v2.1.0 新增**：**图片字体**（游戏把字做成图片、一个词由多张小图拼成）的 OCR **关联**——
 先按「文件名序号序列 / 同图同行碎片」把碎片分组、拼接成一条再整体识别，得到语义完整的词组
@@ -30,18 +54,22 @@
 
 ## 安装
 
-### A. 桌面版（0.2.0-rc.2，推荐）
+### A. 桌面版（0.3.0-rc.1，兼容 0.2.x 的声明式安装器）
 
 `$DSH_HOME/.agent-presets/` 目录式预设已被内核废弃，预设现在是 profile 组合里的一行声明：
 
 ```powershell
-node tools\install-hanhua-desktop.mjs            # 复制插件 + 写声明 + 追加 profile patch（幂等）
-node tools\validate-declaration.mjs "$env:USERPROFILE\.dsh\hanhua\cordis.patch.yml"   # 校验可挂载
+node tools\sync-standard-template.mjs            # 从当前 app.asar 刷新派生模板（升级内核后先跑）
+node tools\install-hanhua-desktop.mjs            # 复制插件 + 写声明 + 结构化合并 profile patch（幂等）
+node tools\validate-declaration.mjs "$env:USERPROFILE\.dsh\profiles\desktop\cordis.patch.yml" `
+  --kernel "D:\Games\汉化模式\.kernel-0.2.1\node_modules"    # 校验声明可挂载
 ```
 
 脚本会把 `preset/plugins/hanhua/` 整棵树（含自带的 `node_modules/iconv-lite`）装到
-`<DSH_HOME>/hanhua/`，并由随包 standard 派生「汉化模式」声明。**重启 DSH 后**新建会话即可选到
-「汉化模式」（11 个 `hanhua_*` 工具）。回滚见 [桌面版安装说明](docs/DESKTOP-0.2.0-install.md)。
+`<DSH_HOME>/hanhua/`，并由**当前安装的随包 standard**（若已被 Purge 修补则一并继承）派生「汉化模式」声明。
+**重启 DSH 后**新建会话即可选到「汉化模式」（11 个 `hanhua_*` 工具；若 profile 启用了 Computer Use，还会自动获得 `cua_run_code`）。
+合并只改自己的托管块，**应用与 Purge 写入的其它设置行逐字保留**。
+完整说明与升级步骤见 [桌面版安装说明](docs/DESKTOP-install.md)。
 
 ### B. 旧内核（0.1.6-alpha.2）目录式预设
 
@@ -69,13 +97,13 @@ node tools\validate-declaration.mjs "$env:USERPROFILE\.dsh\hanhua\cordis.patch.y
 
 | 工具 | 说明 |
 | --- | --- |
-| `hanhua_scan` | 扫描并按 `game/subtitle/ebook/image/comic/video` 分类（返回 `kinds` 统计）；发现「一串编号小图」时在 `imageFont` 里提示疑似图片字体 |
-| `hanhua_parse` | 提取游戏文本 / 字幕 / 电子书条目（失败文件列在 `errors`） |
+| `hanhua_scan` | 扫描并按 `game/subtitle/ebook/image/comic/video/doc` 分类（返回 `kinds`）；发现「一串编号小图」提示 `imageFont`；另给 `compat`（插件 Node API 依赖 / mod 加载器）、`fonts`（CJK 字形覆盖）、`systemImages` 与 `hints` 体检结论 |
+| `hanhua_parse` | 提取游戏文本 / 字幕 / 电子书 / 文档条目：含 401/405 正文、355/655 脚本字面量与模板片段（`escapeLayer`）、`js/plugins.js` 参数、文档 `*.md`；失败文件列在 `errors`，低置信脚本字面量计在 `lowConfidence` |
 | `hanhua_ocr` | **OCR 组件**：图片、漫画页、图片艺术字、**图片字体**（碎片先关联再识别）→ 带坐标的文本条目；本地引擎优先、视觉兜底、页面/词组两级哈希缓存、预算限量 |
-| `hanhua_translate` | 词典/缓存优先，未覆盖的批量走在线 API；智能跳过 + 语境去重 + 分批 |
-| `hanhua_qa` | 占位符（含 `⟦n⟧`）、换行、首尾空格、长度比例、漏译 |
-| `hanhua_glossary` | 词典/术语表（完全匹配 > 子串最长 > 正则） |
-| `hanhua_export` | 回写：文本/字幕/EPUB/图片；`inplace`（自动 `.bak`）或 `out`（`.hanhua-out/`） |
+| `hanhua_translate` | 词典/缓存优先，未覆盖的批量走在线 API；智能跳过 + 语境去重 + 分批；失败批重试后**不落盘**（保持 pending），每批成功即增量保存；`dryRun` 只估算 token |
+| `hanhua_qa` | 占位符白名单（含 `⟦n⟧`）、换行、首尾空格、长度比例、漏译；`coverage` 给出**提取覆盖率**（文件里还有英文却没进条目） |
+| `hanhua_glossary` | 词典/术语表（完全匹配 > 多词条目词边界子串 > 正则）；单词条目只做完全匹配，`list` 回显 `kind`/`matchMode` |
+| `hanhua_export` | 回写：文本/字幕/EPUB/图片/脚本/插件参数；`inplace`（自动 `.bak`）或 `out`；只写已翻译条目（`onlyIfTranslated`，默认 true），返回 `entries{willWrite,skippedUntranslated,skippedMissing,stale}` |
 | `hanhua_media` | 字幕轨抽取/回封、EPUB 解包/打包、`probe` 报告本机能力 |
 | `hanhua_usage` | token 账本：API/视觉调用与 token 用量、缓存命中、去重、跳过（可 reset） |
 | `hanhua_config` | 读取/修改全部配置（get 会遮蔽 apiKey） |
@@ -92,9 +120,12 @@ node tools\validate-declaration.mjs "$env:USERPROFILE\.dsh\hanhua\cordis.patch.y
 | `rgssEncoding` / `krkrEncoding` / `subtitleEncoding` | RGSS / krkr / 字幕文本编码，默认 `auto` |
 | `iconvPath` | iconv-lite 绝对路径（桌面安装已自带，通常无需配置） |
 | `apiChunk` | 在线 API 每批条数（默认 40，1–100）；越大越省提示词开销 |
+| `translationBrief` | 可选的作品风格、人物口吻、关系与固定称谓（最长 2000 字）；与默认可选保真契约一起进入翻译提示。对白保真默认开启，上游空译文、明显拒答或纯省略号/星号删改会被拦下并保持 pending |
 | `ocrEngine` / `ocrLang` / `ocrBudget` / `ocrMaxImages` / `ocrLayout` | OCR 引擎链、语言、每次视觉预算（默认 8，0=只用本地）、单次处理页数、布局模式 |
 | `typesetFont` | 漫画/艺术字排版字体；留空自动挑可用中文字体 |
 | `imageFontGrouping` / `imageFontMinParts` / `imageFontPhraseGap` / `imageFontGap` / `imageFontMaxParts` | 图片字体关联：模式（auto/filename/none）、最少碎片数（2）、同行词组切分阈值（2.5×行高）、拼接间距（2px）、单组成员上限（8） |
+| `scriptMinConfidence` / `apiRetries` | 脚本字面量送翻译的置信度下限（0.2）、单批翻译失败重试次数（2） |
+| `compatScan` / `fontCheck` | scan 时检查插件 Node API 依赖与 mod 加载器、检查字体 CJK 字形（默认都开） |
 | `pythonPath` / `powershellPath` / `ffmpegPath` / `ffprobePath` | 外部工具路径（缺省自动探测） |
 
 ## Token 优化
@@ -111,50 +142,64 @@ node tools\validate-declaration.mjs "$env:USERPROFILE\.dsh\hanhua\cordis.patch.y
 | **OCR 哈希缓存** | 页面内容 sha256 为键，重复运行 0 调用；部分完成的页面只补没做完的区域 |
 | **裁剪去重** | 同图同框只识别一次 |
 | **图片字体先关联** | 把碎片拼成一条后**一次** OCR 出一个词组，而不是 N 个碎片各识别一次（还会各自触发视觉兜底） |
-| **图片字体先关联** | 把碎片拼成一条后**一次** OCR 出一个词组，而不是 N 个碎片各识别一次（还会各自触发视觉兜底） |
+| **脚本降噪** | 355/655 字面量按置信度过滤（`scriptMinConfidence`），代码符号不送翻译但会计数 |
 | **视觉批量 + 预算** | 一次请求 ≤4 张裁剪图摊薄提示词；`ocrBudget` 限制每次最多看几张，超出的留到下次 |
 | 紧凑预览 | 所有工具只返回 ≤20 条预览 + perFile 统计，翻译预览仅含实际变更条目 |
 | 账本 | `hanhua_usage` 给出 API/视觉 token 用量与各项节省计数，可复核「省 token」是否真的生效 |
 
-v2 端到端测试（39 项断言）实测：20 个条目中 4 个走本地 OCR、3 个智能跳过、3 个语境去重，
+v2 端到端测试（50 项断言）实测：20 个条目中 4 个走本地 OCR、3 个智能跳过、3 个语境去重，
 只有真正需要模型的才花 token；整轮 API+视觉合计 1144 token。
 
 ## 内核版本兼容
 
 | 内核 | 状态 | 说明 |
 | --- | --- | --- |
-| `dsh 0.2.0-rc.2`（桌面封装） | ✅ 已适配并验证 | 声明式预设 + 插件自带 iconv-lite；`harness` 19/19、`v2-e2e` 50/50、`run-all` 12 套通过 |
+| `dsh 0.3.0-rc.1`（桌面版 0.3.0-rc.1，解包布局） | ✅ 已适配并验证 | standard 换 `tool-cordis`/`tool-document`、移除 `tool-office`；YAML `!!js` 改走新解析 API；真实内核测试改挂 `dsh-tool-registry-native` 并用 `getAll()+projectToolSchema()`；继承 Purge 标记并跑 `purge-compat`、`fidelity-e2e` |
+| `dsh 0.2.2-rc.5`（桌面版 0.2.2-rc.5，可解包布局） | ✅ 已适配并验证 | 声明改为**生成期静态化** `!!js`：0.2.2 的 `skill-filesystem.customSkillDirs` 用 Loader 的 `baseUrl` 解析内核包，随包预设能解析、写在 profile 里的声明必然 `MODULE_NOT_FOUND`（这就是「汉化模式 运行失败」的根因）；另移除已删除的 `tool-subagent-list-agents` 行、随新版键（`tool-office`/`applyPatch`/`tool-subagent` 新键）；插件逐工具容错；`run-all` 全绿（`harness` 20/20、`v2-e2e` 50/50、`mz-e2e` 32/32） |
+| `dsh 0.2.1-rc.3`（桌面版 0.2.1-rc.2 随包） | ✅ 已适配并验证 | 组合新增 `time-context`/`tool-schedule`/`tool-plugin-market`，移除 `ralph`/`codex`/`claude-code` 行 |
+| `dsh 0.2.0-rc.2`（桌面封装） | ✅ 已适配并验证 | 声明式预设 + 插件自带 iconv-lite |
 | `dsh 0.1.6-alpha.2` | ✅ 已适配并验证 | 目录式预设 + `dynamicCordisRunner` 自装工作台 |
 | `dsh 0.1.1-rc.2` 及更早 | ⚠️ 未回归验证 | 组合文件已随新版 standard 对齐，旧内核上未再实测 |
 
 审计与验证材料：
 
 - [v2 多媒体与 OCR（功能与限制）](docs/V2-多媒体与OCR.md)
+- [DSH 0.3.0-rc.1 适配与验证记录](docs/UPGRADE-0.3.0-rc.1.md)
+- [电脑操作驱动的汉化测试方案](docs/CUA汉化测试方案.md)
+- [桌面版安装 / 升级 / 回滚](docs/DESKTOP-install.md)
 - [主机 API 兼容性审计（0.1.1-rc.2 → 0.1.6-alpha.2）](docs/COMPAT-0.1.6-alpha.2.md)
 - [客户端半/动态插件审计](docs/CLIENT-COMPAT-0.1.6-alpha.2.md)
 - [独立验证报告](docs/VERIFY-0.1.6-alpha.2.md)
 - [汉化工作台装载与使用](docs/WORKBENCH-0.1.6.md)
-- [桌面版 0.2.0 安装](docs/DESKTOP-0.2.0-install.md)
+- [实战反馈：RPG Maker MZ 项目暴露的 13 项不足](docs/FIELD-NOTES-RPGMakerMZ实战反馈.md)
+  —— 一次完整商用级 MZ 汉化（7836 条文本 / 36 个 data JSON / 434 个脚本块 / 三平台实机验证）
+  中实际卡住流程的问题清单，每条含现象、根因、绕过方式与建议修法
 
 ## 自检与回归测试
 
-用桌面封装内置 Node（`<安装目录>\runtime\node.exe`）或系统 node：
+用 DSH 运行时自带 Node（`<DSH_HOME>\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe`）：
 
 ```powershell
-node tests\run-all.mjs              # 12 套全绿（--quick 跳过最慢的端到端）
+node tests\run-all.mjs                 # 全量自检（含模板漂移与已安装声明校验关卡）
+powershell -File tests\final-check.ps1 # 交付前终检（模板/生成物/声明/全量/安装一致性）
 ```
 
 单跑：
 
 ```powershell
-node tests\mount-check.mjs                  # 组合文件「挂载级」检查：行解析 + 每行 Config 校验
-node tests\preset-health.mjs                # 真实 discovery 健康检查（预设选择器口径）
-node tests\harness.mjs                      # 真实内核服务下跑通 scan→parse→translate→qa→export
-node tests\v2-e2e.mjs                       # 字幕/EPUB/漫画/艺术字/图片字体 OCR/账本 端到端（本地 mock API，50 项断言）
-node tests\group.test.mjs                    # 图片字体关联分组（序号序列 / 同行碎片 / 词组切分）
-node tests\build-engine.mjs --check         # 两个信封产物是否仍等于 engine/src/ 的派生结果
+node tools\sync-standard-template.mjs --check   # 仓库派生模板是否等于当前桌面版随包 standard
+node tools\validate-declaration.mjs <profile 的 cordis.patch.yml> --kernel <解出的内核 node_modules>
+node tests\harness.mjs                          # 真实内核服务下跑通 scan→parse→translate→qa→export
+node tests\v2-e2e.mjs                           # 字幕/EPUB/漫画/艺术字/图片字体 OCR/账本 端到端（本地 mock API）
+node tests\mz-e2e.mjs                           # MZ 实战反馈修复项端到端（脚本字面量/模板/插件参数/字体/覆盖率/stale）
+node tests\fidelity-e2e.mjs                     # 对白保真契约、拒答/删改拦截、重试与续翻（本地 mock API）
+node tests\purge-compat.mjs                     # Purge 注入标记继承、profile 共存、新版工具行
+node tests\scan.test.mjs                        # 占位符白名单 / 脚本字面量 / 插件参数偏移 / 字体 cmap 单测
+node tests\group.test.mjs                       # 图片字体关联分组（序号序列 / 同行碎片 / 词组切分）
+node tests\build-check.mjs                      # 两个信封产物是否仍等于 engine/src/ 的派生结果
 & "<python-with-Pillow>" tests\imglib.test.py
 ```
+
 
 ## 目录结构
 
@@ -169,7 +214,7 @@ DSH-hanhua-mode/
 │   ├── preset.yml
 │   └── plugins/hanhua/     # index.js（生成物）+ engine/{host,client}.js + node_modules/iconv-lite
 ├── tools/                  # build-engine.mjs（生成器）/ 桌面版安装与校验 / 随包 standard 模板
-├── tests/                  # 自检与回归（11 套，含端到端与子进程脚本自测）
+├── tests/                  # 自检与回归（19 套，含端到端、对白保真、Purge 兼容与子进程脚本自测）
 ├── fixtures/               # 测试夹具生成器与调试脚本
 ├── docs/                   # 使用手册、v2 功能文档、兼容性审计与验证报告
 └── release/                # 成品压缩包

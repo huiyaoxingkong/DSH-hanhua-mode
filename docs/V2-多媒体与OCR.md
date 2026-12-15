@@ -1,6 +1,6 @@
 # v2：漫画 / 电子书 / 视频字幕 + 图片艺术字与图片字体 OCR
 
-> 适用版本：**2.1.0**（内核 dsh 0.2.0-rc.2 / 0.1.6-alpha.2）
+> 适用版本：**2.1.0**（内核 dsh 0.2.2-rc.5 / 0.2.1-rc.3 / 0.2.0-rc.2 / 0.1.6-alpha.2）
 > 相关实现：`engine/src/{subtitle,ebook,group,core,media,ocr}.js`、`engine/src/scripts/{mediakit.js,imglib.py,winocr.ps1}`
 
 ## 0. 一句话

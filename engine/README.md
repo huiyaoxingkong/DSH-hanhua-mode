@@ -16,6 +16,8 @@ engine/
 │   ├── subtitle.js            字幕库（纯函数，可单测）：srt/vtt/ass/ssa/lrc/sub/smi
 │   ├── ebook.js               电子书文本层（纯函数，可单测）：container/opf/spine/XHTML 文本节点
 │   ├── group.js               图片字体关联（纯函数，可单测）：文件名序号序列 / 同图同行碎片 → 语义单元
+│   ├── scan.js                载体扫描辅助（纯函数，可单测）：占位符白名单 / 脚本字面量与模板片段 / 脚本转义 /
+│   │                          js/plugins.js 的 JSON 偏移解析 / 插件 Node API 依赖 / 字体 cmap 的 CJK 覆盖
 │   ├── core.js                引擎主体：扫描/解析/翻译/QA/导出/Marshal/krkr/配置/词典
 │   ├── media.js               基础设施：子进程脚本、ZIP、HTTP(apiRequest)、字幕/EPUB/图片回写、媒体操作
 │   ├── ocr.js                 OCR 组件：区域检测→本地 OCR→视觉兜底→缓存/去重/预算
@@ -41,6 +43,16 @@ engine/
 | 工具注册 | `ctx.tools.register`（agent 层，11 个工具） | 只 `harness.defineTool` 保留契约，**不注册到全局表**（避免污染同进程其它会话） |
 | 工作台 RPC | 不注册（由它装起来的动态包注册） | `harness.handle` 注册 13 个 `workbench.*` |
 | 缩进 | 2 空格 | 4 空格 |
+
+## v2.2 的三条硬约定（实战反馈修复，改动前先读）
+
+1. **两套转义层**：401/405/102/402/408 的文本是「已解析字符串」(`escapeLayer='text'`)；
+   355/655 的 `parameters[0]` 是 **JS 源码**，字面量内容 (`escapeLayer='script'`)。回写时 text 层按 JSON 转义，
+   script 层只补引号/换行转义（`escapeScriptString`），**不要**二次转义 `\c[31]`。
+2. **占位符只认白名单**（`scan.js` 的 `PLACEHOLDER_PATTERNS`）：新增控制符请加到白名单，不要用
+   `\\[A-Za-z]+` 这种无边界模式（`\\nThank you` 会被吞掉）。
+3. **导出只写「确实翻译过」的条目**：`isTranslatedRow` 过滤空译文与 passthrough/skip；ref 与当前文件内容不一致就标
+   `stale` 跳过；`entries{willWrite,skippedUntranslated,skippedMissing,stale}` 必须如实上报。
 
 ## 环境/内核踩坑备忘（按时间累积）
 

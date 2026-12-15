@@ -315,14 +315,32 @@ async function workbenchAction(args, exec) {
 // ---------- 工具注册（静态注册，走 ctx.tools） ----------
 // 工具清单在 tools.js 的 TOOL_SPECS（两个信封共用同一份定义，避免再出现两半漂移）。
 // execute 的第二参数固定是 exec（工具调用上下文），需要它的工具（如 hanhua_workbench）才用。
+//
+// 允许失败：每个工具/提示片段**各自**注册并各自兜住异常。内核换版时某个工具的
+// schema 或 API 若不再被接受，只损失那一个工具（会写进日志），其余工具照常可用，
+// 绝不让一行失败把整个插件（=整份预设）拖垮。
 const out = () => ({ schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v, null, 2) }] })
-const registerTool = (spec) => ctx.effect(() => ctx.tools.register({
-  name: spec.name,
-  description: spec.description,
-  parameters: { type: 'object', properties: spec.properties || {}, required: spec.required || [], additionalProperties: false },
-  output: out(),
-  execute: async (args, exec) => JSON.stringify(await withExec(exec, () => spec.run(args || {}, exec))),
-}))
+const registrationFailures = []
+const noteFailure = (what, err) => {
+  const message = what + ' 注册失败（其余工具照常可用）: ' + ((err && err.message) || String(err))
+  registrationFailures.push(message)
+  try { console.error('[hanhua] ' + message) } catch (e) { /* 没有 console 也不影响其它工具 */ }
+}
+const registerTool = (spec) => {
+  try {
+    ctx.effect(() => ctx.tools.register({
+      name: spec.name,
+      description: spec.description,
+      parameters: { type: 'object', properties: spec.properties || {}, required: spec.required || [], additionalProperties: false },
+      output: out(),
+      execute: async (args, exec) => JSON.stringify(await withExec(exec, () => spec.run(args || {}, exec))),
+    }))
+    return true
+  } catch (err) {
+    noteFailure(spec && spec.name ? '工具 ' + spec.name : '工具', err)
+    return false
+  }
+}
 
 for (const spec of TOOL_SPECS) registerTool(spec)
 
@@ -340,8 +358,19 @@ registerTool({
 //  persona 后缀 10200）。旧版的「工具指南 100–199」约定已失效：order:115 会掉到
 //  persona 之后、全部第一方工具指南之前。这里落在 MCP_SERVERS(3100) 与
 //  TOOLS_SDK(5000) 之间，紧跟既有工具指南、且在 SDK 段之前。
-ctx.effect(() => ctx.systemPrompt.section({
-  name: 'tool:hanhua',
-  order: 3200,
-  text: GUIDE_LINES.join('\n'),
-}))
+try {
+  ctx.effect(() => ctx.systemPrompt.section({
+    name: 'tool:hanhua',
+    order: 3200,
+    // 纯静态指南：关掉变量插值，避免正文里任何 {{…}} 被当成未注册变量而抛错
+    // （0.2.2 起插值是严格模式，未知变量会让整段渲染失败）。
+    interpolate: false,
+    text: GUIDE_LINES.join('\n'),
+  }))
+} catch (err) {
+  noteFailure('提示片段 tool:hanhua', err)
+}
+
+if (registrationFailures.length) {
+  try { console.error('[hanhua] 共 ' + registrationFailures.length + ' 项注册失败，插件其余部分照常工作') } catch (e) { /* ignore */ }
+}
